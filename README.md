@@ -8,6 +8,25 @@ cargar texturas (imágenes y GIFs animados) y proyectar un **teseracto
 
 Desarrollado en **Python + PyOpenGL + pygame**.
 
+Repositorio: https://github.com/Carlon-S/ProyectoGrafica
+
+## Obtener el proyecto (clonar desde GitHub)
+
+En la máquina donde quieras correrlo:
+
+1. Instala **Git**: https://git-scm.com/download/win
+2. Clona el repositorio:
+
+   ```bash
+   git clone https://github.com/Carlon-S/ProyectoGrafica.git
+   cd ProyectoGrafica
+   ```
+
+Luego sigue con **Requisitos** e **Instalación**.
+
+> Alternativa sin Git: descarga el ZIP desde la página del repositorio
+> (botón verde *Code → Download ZIP*) y descomprímelo.
+
 ## Requisitos
 
 - **Python 3.10 o superior** (probado en 3.12).

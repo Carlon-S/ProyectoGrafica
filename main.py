@@ -1,13 +1,32 @@
 """
 Proyecto Computacion Grafica - inf451
-Projection Mapping sobre cubo 3D.
+Projection Mapping sobre un cubo 3D.
 
-PASOS implementados:
+Usando un unico proyector se "mapea" sobre las 3 caras visibles de un cubo
+fisico. El usuario mueve los vertices de cada cara con el mouse para calzarlas
+con el cubo real, les asigna colores y texturas (imagenes y GIFs animados),
+y puede proyectar un teseracto (hipercubo 4D) repartido entre las 3 caras.
+
+PUNTOS DE LA RUBRICA implementados:
   1. Dibujar caras (quads).                          [5 pts]
   2. Pantalla completa sin bordes (solo OpenGL).     [5 pts]
-  3. Desplazar los vertices con el mouse.            [30 pts]
-  4. Tres caras dispuestas como un cubo isometrico.  [10 pts]
-  5. Cambiar el color de cada cara (paleta HSV).     [10 pts]
+  3. Desplazar los vertices con el mouse (picking).  [30 pts]
+  4. Tres caras que calzan con las del cubo.         [10 pts]
+  5. Distintos colores por cara (paleta HSV + hex).  [10 pts]
+  6. Texturas en las caras: imagenes y GIFs.         [10 pts]
+  7. Interaccion por teclado/mouse (teseracto 4D,    [20 pts]
+     texturas, zoom, paleta, mover caras, ...).
+  8. Creatividad: teseracto 4D, brillo, inmersion.   [10 pts]
+
+ARQUITECTURA (resumen):
+  - Las caras son cuadrilateros 2D editables; el zoom/desplazamiento es una
+    transformacion de vista y el picking convierte el mouse a coordenadas
+    de mundo para mover vertices o caras enteras.
+  - El relleno usa el teselador de GLU; las texturas se mapean con
+    perspectiva correcta (coordenadas homogeneas q).
+  - El teseracto se calcula en 4D, se proyecta a 3D, y luego una camara 3D
+    ajustada (DLT) a las esquinas del cubo lo proyecta a 2D; cada cara
+    muestra (recortada) la porcion que le corresponde.
 
 Controles:
   F11          -> alternar pantalla completa sin bordes (borderless)
@@ -202,7 +221,12 @@ def pantalla_a_mundo(sx, sy, zoom, off):
 # Teselador (relleno robusto de poligonos)
 # --------------------------------------------------------------------------
 def crear_teselador():
+    """Crea y configura el teselador de GLU. Sirve para rellenar poligonos
+    de forma robusta (convexos, concavos o auto-intersectados), calculando
+    automaticamente los triangulos y los puntos de cruce."""
     def _combinar(coords, datos_vert, pesos):
+        # Callback que se ejecuta en los puntos de cruce: crea el vertice
+        # nuevo necesario para rellenar correctamente.
         return (coords[0], coords[1], coords[2])
 
     tess = gluNewTess()
@@ -215,6 +239,8 @@ def crear_teselador():
 
 
 def dibujar_cara(tess, vertices, color):
+    """Rellena una cara (lista de 4 vertices 2D) con un color solido,
+    usando el teselador para que se vea bien con cualquier forma."""
     glColor3f(*color)
     gluTessBeginPolygon(tess, None)
     gluTessBeginContour(tess)
@@ -226,6 +252,7 @@ def dibujar_cara(tess, vertices, color):
 
 
 def dibujar_contorno(vertices, color):
+    """Dibuja el borde (lineas) de una cara para ver bien su deformacion."""
     glColor3f(*color)
     glLineWidth(2.0)
     glBegin(GL_LINE_LOOP)
@@ -238,6 +265,9 @@ def dibujar_contorno(vertices, color):
 # Texto en OpenGL (via textura de fuente de pygame)
 # --------------------------------------------------------------------------
 def dibujar_texto(texto, x, y, font, cache):
+    """Dibuja texto en OpenGL. Renderiza el texto con pygame a una textura
+    (la guarda en 'cache' para no rehacerla cada frame) y la pinta en (x, y),
+    que es la esquina inferior-izquierda del texto."""
     clave = (texto, font.get_height())
     if clave not in cache:
         surf = font.render(texto, True, (255, 255, 255))
@@ -272,11 +302,13 @@ def dibujar_texto(texto, x, y, font, cache):
 
 
 def dibujar_texto_centrado(texto, y, font, cache, ancho):
+    """Dibuja texto centrado horizontalmente en la pantalla, a la altura y."""
     w, _ = font.size(texto)
     dibujar_texto(texto, (ancho - w) / 2, y, font, cache)
 
 
 def limpiar_cache_texto(cache):
+    """Libera de la GPU las texturas de texto guardadas en el cache."""
     for (texid, _, _) in cache.values():
         glDeleteTextures([texid])
     cache.clear()
@@ -426,6 +458,8 @@ def obtener_frames(ruta):
 
 
 def nuevo_estado_tex(frames):
+    """Crea el estado de animacion de una textura: lista de frames, indice
+    del frame actual y tiempo acumulado."""
     return {"frames": frames, "idx": 0, "acum": 0.0}
 
 
@@ -515,6 +549,7 @@ CARA_3D = {
 
 
 def _rot4(p, i, j, ang):
+    """Rota el punto 4D 'p' un angulo 'ang' en el plano de los ejes i, j."""
     c, s = cos(ang), sin(ang)
     q = list(p)
     q[i] = p[i] * c - p[j] * s
@@ -562,6 +597,7 @@ def ajustar_camara(caras):
 
 
 def _proj_cam(P, p):
+    """Proyecta un punto 3D 'p' a 2D usando la matriz de camara 'P' (3x4)."""
     x, y, z = p
     w = P[2, 0] * x + P[2, 1] * y + P[2, 2] * z + P[2, 3]
     if abs(w) < 1e-9:
@@ -660,10 +696,12 @@ def dibujar_teseracto(caras, pts3d, P, brillo=False):
 # Paleta de color (caja Saturacion/Brillo + barra de Tono + hex)
 # --------------------------------------------------------------------------
 def _clamp(x, a, b):
+    """Limita x al rango [a, b]."""
     return a if x < a else (b if x > b else x)
 
 
 def _rect(x0, y0, x1, y1, color, relleno=True):
+    """Dibuja un rectangulo (relleno o solo el borde) con un color."""
     glColor3f(*color)
     if not relleno:
         glLineWidth(2.0)
@@ -695,6 +733,7 @@ def _puntos_rrect(x0, y0, x1, y1, r, seg=6):
 
 
 def _rrect(x0, y0, x1, y1, r, color, relleno=True):
+    """Dibuja un rectangulo de esquinas redondeadas (radio r)."""
     pts = _puntos_rrect(x0, y0, x1, y1, r)
     glColor3f(*color)
     if relleno:
@@ -713,6 +752,7 @@ def _rrect(x0, y0, x1, y1, r, color, relleno=True):
 
 
 def _circulo(cx, cy, r, color, relleno=True, segs=28):
+    """Dibuja un circulo (relleno o solo el borde) de centro (cx,cy)."""
     glColor3f(*color)
     if relleno:
         glBegin(GL_TRIANGLE_FAN)
@@ -856,6 +896,7 @@ def region_paleta(geo, sx, sy):
 
 
 def valor_sv(geo, sx, sy):
+    """Convierte la posicion (sx,sy) dentro de la caja en (saturacion, brillo)."""
     bx0, by0, bx1, by1 = geo["box"]
     s = _clamp((sx - bx0) / (bx1 - bx0), 0.0, 1.0)
     v = _clamp((sy - by0) / (by1 - by0), 0.0, 1.0)
@@ -863,6 +904,7 @@ def valor_sv(geo, sx, sy):
 
 
 def valor_hue(geo, sx):
+    """Convierte la posicion sx dentro de la barra en el tono (hue) 0..1."""
     hx0, _, hx1, _ = geo["hue"]
     return _clamp((sx - hx0) / (hx1 - hx0), 0.0, 1.0)
 
@@ -919,16 +961,20 @@ def main():
     tess_t = 0.0            # tiempo acumulado (para el latido)
 
     def aplicar_color():
+        """Aplica el color HSV elegido en la paleta a la cara activa."""
         if paleta is not None:
             caras[paleta]["color"] = list(
                 colorsys.hsv_to_rgb(pal_h, pal_s, pal_v))
 
     def cerrar_paleta():
+        """Cierra la paleta de color."""
         nonlocal paleta, arr_pal
         paleta = None
         arr_pal = None
 
     def abrir_paleta(fi):
+        """Abre la paleta para la cara fi, ubicandola en una esquina que no
+        tape la cara (ni el manual, si esta abierto)."""
         nonlocal pal_h, pal_s, pal_v, paleta, pal_esquina
         r, g, b = caras[fi]["color"]
         pal_h, pal_s, pal_v = colorsys.rgb_to_hsv(r, g, b)
@@ -942,11 +988,13 @@ def main():
         pal_esquina = elegir_esquina(ancho, alto, fcx, fcy, permitidas)
 
     def reset_zoom():
+        """Reinicia solo el zoom y el desplazamiento (no toca las caras)."""
         nonlocal zoom, off
         zoom = 1.0
         off = [0.0, 0.0]
 
     def reset_vista():
+        """Reinicia todo: caras (posicion y color), zoom y desplazamiento."""
         nonlocal caras, zoom, off
         caras = caras_cubo(ancho, alto)
         zoom = 1.0
@@ -973,6 +1021,7 @@ def main():
         return True
 
     def ciclar_imagenes():
+        """Avanza a la siguiente imagen de la cara que esta bajo el mouse."""
         fi = cara_bajo_mouse()
         if fi is None:
             return
@@ -981,6 +1030,7 @@ def main():
                   f"{caras[fi]['nombre']}/imagenes/")
 
     def ciclar_gifs():
+        """Avanza al siguiente GIF de la cara que esta bajo el mouse."""
         fi = cara_bajo_mouse()
         if fi is None:
             return
@@ -1006,11 +1056,13 @@ def main():
             avanzar_imagen(fi)  # muestra una imagen de inmediato
 
     def rotar_textura():
+        """Rota 90 grados la textura de la cara bajo el mouse."""
         fi = cara_bajo_mouse()
         if fi is not None:
             caras[fi]["tex_rot"] = (caras[fi]["tex_rot"] + 1) % 4
 
     def reflejar_textura():
+        """Refleja (espejo) la textura de la cara bajo el mouse."""
         fi = cara_bajo_mouse()
         if fi is not None:
             caras[fi]["tex_flip"] = not caras[fi]["tex_flip"]
@@ -1034,12 +1086,14 @@ def main():
             cara["auto"] = False
 
     def quitar_textura():
+        """Quita la textura de la cara bajo el mouse (vuelve a su color)."""
         fi = cara_bajo_mouse()
         if fi is not None:
             caras[fi]["tex"] = None
             caras[fi]["auto"] = False
 
     def abrir_carpeta():
+        """Abre en el explorador la carpeta de texturas de la cara apuntada."""
         fi = cara_bajo_mouse()
         if fi is None:
             return
